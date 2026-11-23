@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-16",
+  "updated_at": "2026-11-23",
   "products": [
     {
       "category": "葉巻たばこ",
@@ -80856,6 +80856,42 @@
       ],
       "subcategory": "シーシャ",
       "brand": "Sapphire Crown"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "SEBERO Apricot",
+      "product_type": "100.0g 箱",
+      "country": "ロシア\nモルドバ",
+      "current_price": 4450,
+      "last_changed": "2026-11-20",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 4450,
+          "date": "2026-11-20",
+          "pdf": "20261119_kouriteikahenkou.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "SEBERO"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "SEBERO Green Pear",
+      "product_type": "100.0g 箱",
+      "country": "ロシア\nモルドバ",
+      "current_price": 4450,
+      "last_changed": "2026-11-20",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 4450,
+          "date": "2026-11-20",
+          "pdf": "20261119_kouriteikahenkou.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "SEBERO"
     }
   ],
   "processed_pdfs": [
@@ -80888,6 +80924,7 @@
     "20261007_kouriteikahenkou.pdf",
     "20261021_kouriteikahenkou.pdf",
     "20261030_kouriteika.pdf",
-    "20261111_kouriteika.pdf"
+    "20261111_kouriteika.pdf",
+    "20261117_kouriteika.pdf"
   ]
 }
