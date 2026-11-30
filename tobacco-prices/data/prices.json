@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-23",
+  "updated_at": "2026-11-30",
   "products": [
     {
       "category": "葉巻たばこ",
@@ -80892,6 +80892,96 @@
       ],
       "subcategory": "シーシャ",
       "brand": "SEBERO"
+    },
+    {
+      "category": "葉巻たばこ",
+      "name": "Laguito No.5",
+      "product_type": "144mm 1本",
+      "country": "キューバ",
+      "current_price": 15000,
+      "last_changed": "2026-12-01",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 15000,
+          "date": "2026-12-01",
+          "pdf": "20261127_kouriteikahenkou.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "Laguito No.5"
+    },
+    {
+      "category": "葉巻たばこ",
+      "name": "Carmen Segundo Petit Corona",
+      "product_type": "130mm 1本",
+      "country": "ニカラグア",
+      "current_price": 1300,
+      "last_changed": "2026-11-27",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 1300,
+          "date": "2026-11-27",
+          "pdf": "20261127_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "Carmen Segundo"
+    },
+    {
+      "category": "葉巻たばこ",
+      "name": "Carmen Segundo Robusto",
+      "product_type": "124mm 1本",
+      "country": "ニカラグア",
+      "current_price": 1700,
+      "last_changed": "2026-11-27",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 1700,
+          "date": "2026-11-27",
+          "pdf": "20261127_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "Carmen Segundo"
+    },
+    {
+      "category": "葉巻たばこ",
+      "name": "Tatuaje Black Private Reserve Torpedo",
+      "product_type": "155mm 1本",
+      "country": "ニカラグア",
+      "current_price": 3200,
+      "last_changed": "2026-11-27",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 3200,
+          "date": "2026-11-27",
+          "pdf": "20261127_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "Tatuaje"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "GOLDEN LAYALINA Molasses Spring Water",
+      "product_type": "50.0g 缶",
+      "country": "アラブ首長国連邦",
+      "current_price": 1700,
+      "last_changed": "2026-11-27",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 1700,
+          "date": "2026-11-27",
+          "pdf": "20261127_kouriteika.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "GOLDEN LAYALINA"
     }
   ],
   "processed_pdfs": [
@@ -80925,6 +81015,7 @@
     "20261021_kouriteikahenkou.pdf",
     "20261030_kouriteika.pdf",
     "20261111_kouriteika.pdf",
-    "20261117_kouriteika.pdf"
+    "20261117_kouriteika.pdf",
+    "20261125_kouriteika.pdf"
   ]
 }
