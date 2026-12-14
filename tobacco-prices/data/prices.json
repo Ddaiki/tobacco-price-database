@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-07",
+  "updated_at": "2026-12-14",
   "products": [
     {
       "category": "葉巻たばこ",
@@ -80982,6 +80982,60 @@
       ],
       "subcategory": "シーシャ",
       "brand": "GOLDEN LAYALINA"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "DARKSIDE #ELDERBERRY TEA",
+      "product_type": "100.0g 箱",
+      "country": "ロシア",
+      "current_price": 4400,
+      "last_changed": "2026-12-07",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 4400,
+          "date": "2026-12-07",
+          "pdf": "20261207_kouriteika.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "DARKSIDE"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "DARKSIDE BLUEBERRY BLAST 2.0",
+      "product_type": "30.0g 箱",
+      "country": "ロシア",
+      "current_price": 1500,
+      "last_changed": "2026-12-07",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 1500,
+          "date": "2026-12-07",
+          "pdf": "20261207_kouriteika.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "DARKSIDE"
+    },
+    {
+      "category": "加熱式たばこ",
+      "name": "センティア・パイナップル・カプセル",
+      "product_type": "F45 20スティック ハードパック 5.7g",
+      "country": "ギリシャ\nルーマニア\n大韓民国",
+      "current_price": 590,
+      "last_changed": "2026-12-11",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 590,
+          "date": "2026-12-11",
+          "pdf": "20261211_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "センティア"
     }
   ],
   "processed_pdfs": [
