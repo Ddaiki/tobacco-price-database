@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-14",
+  "updated_at": "2026-12-21",
   "products": [
     {
       "category": "葉巻たばこ",
@@ -81036,6 +81036,114 @@
       ],
       "subcategory": null,
       "brand": "センティア"
+    },
+    {
+      "category": "加熱式たばこ",
+      "name": "ラッキー・ストライク・フレッシュ・メンソール・glo hyper用",
+      "product_type": "フィルター付 20本 ハードパック",
+      "country": "大韓民国",
+      "current_price": 500,
+      "last_changed": "2026-12-14",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 500,
+          "date": "2026-12-14",
+          "pdf": "20261214_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "ラッキー・ストライク"
+    },
+    {
+      "category": "紙巻たばこ",
+      "name": "アーク・ローヤル・ベリーロゼフレッシュティー",
+      "product_type": "FK84mm 20本 ボックス",
+      "country": "ウルグアイ",
+      "current_price": 550,
+      "last_changed": "2026-12-14",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 550,
+          "date": "2026-12-14",
+          "pdf": "20261214_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "アーク・ローヤル"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "Al Waha Elite Edition Rose",
+      "product_type": "50.0g 箱",
+      "country": "ヨルダン",
+      "current_price": 2000,
+      "last_changed": "2026-12-25",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 2000,
+          "date": "2026-12-25",
+          "pdf": "20261218_kouriteikahenkou.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "Al Waha"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "Al Waha JSE Cardamom",
+      "product_type": "",
+      "country": "ヨルダン",
+      "current_price": 1800,
+      "last_changed": "2026-12-18",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 1800,
+          "date": "2026-12-18",
+          "pdf": "20261218_kouriteikahenkou.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "Al Waha"
+    },
+    {
+      "category": "パイプたばこ",
+      "name": "Doobacco Premium After Eighteen",
+      "product_type": "50.0g 缶",
+      "country": "インドネシア",
+      "current_price": 2000,
+      "last_changed": "2026-12-18",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 2000,
+          "date": "2026-12-18",
+          "pdf": "20261218_kouriteikahenkou.pdf"
+        }
+      ],
+      "subcategory": "シーシャ",
+      "brand": "Doobacco"
+    },
+    {
+      "category": "加熱式たばこ",
+      "name": "エボ・キャラメリゼ・レギュラー・プルーム用",
+      "product_type": "4.4g 20本",
+      "country": "日本",
+      "current_price": 620,
+      "last_changed": "2026-12-18",
+      "discontinued": false,
+      "price_history": [
+        {
+          "price": 620,
+          "date": "2026-12-18",
+          "pdf": "20261218_kouriteika.pdf"
+        }
+      ],
+      "subcategory": null,
+      "brand": "エボ"
     }
   ],
   "processed_pdfs": [
