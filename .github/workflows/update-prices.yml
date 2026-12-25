@@ -2,12 +2,20 @@ name: Update Tobacco Prices
 
 on:
   schedule:
-    # 毎週月曜日 9:00 JST (0:00 UTC)
-    - cron: '0 0 * * 1'
+    # 平日の毎朝 6:17 JST（前日 21:17 UTC）。混み合う毎時0分は開始が遅れやすいので避ける
+    - cron: '17 21 * * 0-4'
   workflow_dispatch:
+    inputs:
+      replay:
+        description: '全部の発表を最初から読み直して確認だけする（保存しない）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: update-prices
 
 jobs:
   update:
@@ -25,26 +33,29 @@ jobs:
       - name: Install dependencies
         run: pip install -r tobacco-prices/scripts/requirements.txt
 
-      - name: Run update script
-        run: python tobacco-prices/scripts/update_prices.py
+      - name: Test the update script
+        run: python -m unittest discover -s tobacco-prices/tests
 
-      - name: Send update notifications
-        continue-on-error: true
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          SITE_URL: ${{ secrets.SITE_URL }}
-        run: python tobacco-prices/scripts/notify_subscribers.py
+      - name: Run update script
+        id: update
+        run: python tobacco-prices/scripts/update_prices.py ${{ inputs.replay && '--replay' || '' }}
 
       - name: Commit and push if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add tobacco-prices/data/prices.json tobacco-prices/data/notify_baseline.json
+          git add tobacco-prices/data/prices.json
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "chore: update tobacco prices ($(date -u +%Y-%m-%d))"
+            git commit -m "chore: update tobacco prices ($(TZ=Asia/Tokyo date +%Y-%m-%d))"
+            git pull --rebase origin "$GITHUB_REF_NAME"
             git push
           fi
+
+      # 読めた発表は上で公開済み。読めない・合わない発表が残っていれば、ここで失敗にして知らせる
+      - name: Fail if any announcement was held back
+        if: steps.update.outputs.held
+        run: |
+          echo "::error::載せなかった発表が ${{ steps.update.outputs.held }} 個あります（理由は「Run update script」の記録）"
+          exit 1
