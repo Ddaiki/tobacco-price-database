@@ -316,7 +316,7 @@ def fetch_with_retry(url: str, **kwargs) -> requests.Response:
 def fetch_pdf_links() -> list[dict]:
     log.info("Fetching index page: %s", INDEX_URL)
     resp = fetch_with_retry(INDEX_URL)
-    soup = BeautifulSoup(resp.text, "html.parser")
+    soup = BeautifulSoup(resp.content, "html.parser")  # 文字コードはHTMLの指定に従う
 
     links = []
     seen = set()
@@ -609,9 +609,9 @@ def parse_pdf_table(pdf_bytes: bytes, approval_date: str) -> tuple[list[dict], l
 # ---------------------------------------------------------------------------
 
 def make_product_key(p: dict) -> tuple[str, str, str]:
-    """空白・改行・「・」の違いを無視した照合キー（年によって表記が揺れるため）"""
+    """空白・改行・「・」と「50g／50.0g」の違いを無視した照合キー（年によって表記が揺れるため）"""
     def squeeze(t: str) -> str:
-        return re.sub(r"[\s・]", "", norm(t)).upper()
+        return re.sub(r"[\s・]|(?<=\d)\.0(?=\D|$)", "", norm(t)).upper()
     return (p.get("category", ""), squeeze(p.get("name", "")), squeeze(p.get("product_type", "")))
 
 
