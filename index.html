@@ -203,6 +203,8 @@ td { padding: 9px 10px; vertical-align: middle; }
   .modal { border-radius: 14px; max-height: 80vh; }
 }
 
+.next-price { display: block; font-size: 11px; font-weight: normal; color: #c62828; }
+
 /* 通知登録モーダル */
 .notify-btn {
   padding: 6px 14px; border: 1.5px solid #9fa8da; border-radius: 20px;
@@ -448,12 +450,25 @@ function getPipeSubcat(p) {
   return p.subcategory || 'パイプたばこ';
 }
 
+// 今日の時点で有効な定価を現在の価格にし、先の日付の改定は nextPrice に分ける
+function applyEffectivePrice(p) {
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+  const history = (p.price_history || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const now = history.find(h => (h.date || '') <= today);
+  if (now) {
+    p.current_price = now.price;
+    p.last_changed = now.date;
+  }
+  p.nextPrice = history.filter(h => h.date > today).pop() || null;
+}
+
 async function loadData() {
   try {
     const res = await fetch('tobacco-prices/data/prices.json');
     if (!res.ok) throw new Error('データの読み込みに失敗しました');
     const data = await res.json();
     allProducts = data.products || [];
+    allProducts.forEach(applyEffectivePrice);
     // Show updated_at
     if (data.updated_at) {
       document.querySelector('header p').textContent =
@@ -619,7 +634,7 @@ function renderTable() {
         <small>${p.brand ? `<span class="brand-tag" data-brand="${escHtml(p.brand)}">${escHtml(p.brand)}</span> · ` : ''}${escHtml(p.product_type)}</small>
       </td>
       <td>${escHtml(p.country)}</td>
-      <td class="price-cell">¥${p.current_price.toLocaleString()}${hasManyHistory ? '<span class="history-dot" title="価格変更履歴あり"></span>' : ''}</td>
+      <td class="price-cell">¥${p.current_price.toLocaleString()}${hasManyHistory ? '<span class="history-dot" title="価格変更履歴あり"></span>' : ''}${p.nextPrice ? `<small class="next-price">${p.nextPrice.date.replace(/^\d\d(\d\d)-0?(\d+)-0?(\d+)$/, "$1/$2/$3")}から<br>¥${p.nextPrice.price.toLocaleString()}</small>` : ''}</td>
       <td style="white-space:nowrap;font-size:12px;color:#666">${p.last_changed || ''}</td>
     </tr>`;
   }).join('');
@@ -647,7 +662,7 @@ function openModal(p) {
 
   const history = (p.price_history || []).slice().sort((a,b) => (b.date||'').localeCompare(a.date||''));
   document.getElementById('modal-history').innerHTML = history.map((h, i) => {
-    const isCurrent = i === 0;
+    const isCurrent = h.price === p.current_price && h.date === p.last_changed;
     const pdfLink = h.pdf ? `<span class="h-pdf"><a href="${MOF_PDF_BASE}${encodeURIComponent(h.pdf)}" target="_blank" rel="noopener">PDF ↗</a></span>` : '';
     return `<li>
       <span class="h-date">${h.date || '不明'}</span>
