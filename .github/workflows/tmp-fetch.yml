@@ -1,37 +1,18 @@
-name: tmp fetch mof pdfs
+name: tmp read mof pdfs
 on:
   push:
     branches: [claude/tmp-fetch-mof-pdfs]
 permissions:
   contents: read
+  actions: read
 jobs:
-  fetch:
+  read:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -q -r tobacco-prices/scripts/requirements.txt
-      - name: fetch
-        run: |
-          cat > /tmp/f.py <<'P'
-          import sys,os,time
-          sys.path.insert(0,'tobacco-prices/scripts')
-          import update_prices as u
-          from bs4 import BeautifulSoup
-          from urllib.parse import urljoin
-          os.makedirs('pdfs',exist_ok=True)
-          html=u.fetch_with_retry(u.INDEX_URL).text
-          open('pdfs/index.html','w').write(html)
-          n=0
-          for a in BeautifulSoup(html,'html.parser').find_all('a',href=True):
-              h=a['href']
-              if 'kouriteika' in h and h.endswith('.pdf'):
-                  url=urljoin(u.INDEX_URL,h); f='pdfs/'+url.split('/')[-1]
-                  if os.path.exists(f): continue
-                  open(f,'wb').write(u.fetch_with_retry(url).content); n+=1; time.sleep(0.4)
-          print('fetched',n)
-          P
-          python /tmp/f.py
-      - uses: actions/upload-artifact@v4
-        with: {name: pdfs, path: pdfs, retention-days: 1}
+      - uses: actions/download-artifact@v4
+        with: {name: pdfs, path: pdfs, run-id: 51740193513, github-token: '${{ github.token }}'}
+      - run: python tmp_work.py
