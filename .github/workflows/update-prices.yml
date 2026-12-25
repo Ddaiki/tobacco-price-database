@@ -4,6 +4,12 @@ on:
   schedule:
     # 平日の毎朝 6:17 JST（前日 21:17 UTC）。混み合う毎時0分は開始が遅れやすいので避ける
     - cron: '17 21 * * 0-4'
+  push:
+    # 読み取りのプログラムを変えたら、次の朝を待たずに動かす
+    branches: [main]
+    paths:
+      - 'tobacco-prices/scripts/**'
+      - '.github/workflows/update-prices.yml'
   workflow_dispatch:
     inputs:
       replay:
@@ -20,6 +26,8 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Tokyo  # 「今日」を日本の日付で数える
 
     steps:
       - name: Checkout
@@ -48,7 +56,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "chore: update tobacco prices ($(TZ=Asia/Tokyo date +%Y-%m-%d))"
+            git commit -m "chore: update tobacco prices ($(date +%Y-%m-%d))"
             git pull --rebase origin "$GITHUB_REF_NAME"
             git push
           fi
