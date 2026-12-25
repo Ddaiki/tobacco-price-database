@@ -1,0 +1,9 @@
+# 公開を休止中（2026-12-25）。下の物はリポジトリに残すが、サイトには出さない。
+# 再開するとき: paused/ の2つを元の場所に戻し、このファイルを消し、
+# .github/workflows/update-prices.yml に schedule を戻す（PR #2 を参照）。
+exclude:
+  - paused
+  - tobacco-prices
+  - supabase
+  - README.md
+  - PROJECT_STATUS.md

@@ -1,15 +1,7 @@
 name: Update Tobacco Prices
 
 on:
-  schedule:
-    # 平日の毎朝 6:17 JST（前日 21:17 UTC）。混み合う毎時0分は開始が遅れやすいので避ける
-    - cron: '17 21 * * 0-4'
-  push:
-    # 読み取りのプログラムを変えたら、次の朝を待たずに動かす
-    branches: [main]
-    paths:
-      - 'tobacco-prices/scripts/**'
-      - '.github/workflows/update-prices.yml'
+  # 公開を休止中のため、自動では動かさない（2026-12-25）
   workflow_dispatch:
     inputs:
       replay:
