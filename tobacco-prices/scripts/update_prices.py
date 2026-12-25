@@ -3,8 +3,8 @@
 財務省「製造たばこの小売定価の認可」PDFを取得・解析して prices.json を更新するスクリプト。
 GitHub Actions から週次実行される想定。
 
-通常PDF (kouriteika):    5〜6列テーブル → 価格を新規登録/更新
-変更PDF (kouriteikahenkou): 7列テーブル (現行価格|変更価格|変更日) → 変更価格で更新
+通常PDF: 区分・名称・製品の区分・製造国・定価 → 価格を新規登録/更新
+変更PDF: 上に加えて 現行定価・変更定価・変更実施年月日 → 変更価格で更新（実施日から有効）
 
 フォント対応:
 - MS-Mincho (Identity-H): fitz が正常デコード
@@ -46,10 +46,8 @@ HEADERS = {
 
 CATEGORY_KEYWORDS = [
     "加熱式たばこ", "葉巻たばこ", "紙巻たばこ",
-    "パイプたばこ", "かぎたばこ", "刻みたばこ",
+    "パイプたばこ", "かぎたばこ", "刻みたばこ", "かみたばこ",
 ]
-
-HEADER_TERMS = {"名称", "区分", "定価", "品目", "製造国", "製品の", "小売", "現行", "変更"}
 
 BRAND_OVERRIDES_FILE = Path(__file__).parent / "brand_overrides.json"
 KNOWN_BRANDS_FILE    = Path(__file__).parent / "known_brands.json"
@@ -318,7 +316,7 @@ def fetch_with_retry(url: str, **kwargs) -> requests.Response:
 def fetch_pdf_links() -> list[dict]:
     log.info("Fetching index page: %s", INDEX_URL)
     resp = fetch_with_retry(INDEX_URL)
-    soup = BeautifulSoup(resp.text, "html.parser")
+    soup = BeautifulSoup(resp.content, "html.parser")  # 文字コードはHTMLの指定に従う
 
     links = []
     seen = set()
@@ -332,25 +330,23 @@ def fetch_pdf_links() -> list[dict]:
         if filename in seen:
             continue
         seen.add(filename)
-        m = re.search(r"(?<!\d)(\d{8})_kouriteika", filename)
-        if not m:
-            continue
-        try:
-            approval_date = datetime.strptime(m.group(1), "%Y%m%d").strftime("%Y-%m-%d")
-        except ValueError:
-            log.warning("Skipping unrecognized filename: %s", filename)
-            continue
-        is_henkou = "henkou" in filename
+        # 日付はリンクの文字（令和8年6月11日変更認可）から取る。ファイル名は桁の誤りがある
+        approval_date = parse_reiwa_date("".join(re.findall(r"令和(.+?日)", norm(a.get_text()))[:1]), "")
+        if not approval_date:
+            m = re.search(r"(?<!\d)(\d{8})_kouriteika", filename)
+            try:
+                approval_date = datetime.strptime(m.group(1), "%Y%m%d").strftime("%Y-%m-%d")
+            except (AttributeError, ValueError):
+                log.warning("Skipping unrecognized filename: %s", filename)
+                continue
         links.append({
             "url": href,
             "filename": filename,
             "date": approval_date,
-            "is_henkou": is_henkou,
         })
 
     links.sort(key=lambda x: x["date"])
-    log.info("Found %d PDF links (%d 変更)",
-             len(links), sum(1 for l in links if l["is_henkou"]))
+    log.info("Found %d PDF links", len(links))
     return links
 
 
@@ -365,12 +361,12 @@ def norm(s: str | None) -> str:
 def normalize_price(s: str) -> int | None:
     if not s:
         return None
-    m = re.search(r"[\d,]{3,}", s)
+    m = re.search(r"[\d,]{2,}", s)
     if not m:
         return None
     try:
         v = int(m.group().replace(",", ""))
-        return v if 100 <= v <= 99999 else None
+        return v if 10 <= v <= 99_999_999 else None
     except ValueError:
         return None
 
@@ -400,21 +396,16 @@ def normalize_category(s: str) -> str:
 
 def parse_reiwa_date(s: str, fallback: str) -> str:
     """
-    令和年月日 '7.5.1' → '2025-05-01'
+    令和年月日 '7.5.1' / '7年5月1日' → '2025-05-01'
     令和N年 = 2018 + N
     """
     s = norm(s)
-    m = re.match(r"(\d+)[.年](\d+)[.月](\d+)", s)
+    m = re.match(r"(\d+)\s*[.年]\s*(\d+)\s*[.月]\s*(\d+)", s)
     if not m:
         return fallback
     era_year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
     year = 2018 + era_year
     return f"{year:04d}-{month:02d}-{day:02d}"
-
-
-def is_header_row(cells: list[str]) -> bool:
-    joined = "".join(cells)
-    return any(t in joined for t in HEADER_TERMS)
 
 
 def has_garbled_font(pdf_bytes: bytes) -> bool:
@@ -433,202 +424,234 @@ def has_garbled_font(pdf_bytes: bytes) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# パーサー: pdfplumber + CIDデコード (全フォント対応)
+# パーサー: 罫線と文字の位置から読む
 # ---------------------------------------------------------------------------
+# 2026年ごろから、銘柄名の欄が「ラーク」→「・メンソール」→「・1・100ボックス」のように
+# 入れ子で分かれた表が増えた。列の数で判定すると読み飛ばすので、見出しの行の縦線で
+# 大きな列（区分・名称・製品の区分・製造国・定価…）を決め、名称の中だけ左から順にたどる。
 
-def parse_pdf_table(pdf_bytes: bytes, approval_date: str, is_henkou: bool) -> list[dict]:
+_TOL = 2.0
+
+
+def _merge_lines(edges: list[tuple]) -> tuple[list, list]:
+    """二重に描かれた罫線をまとめる。縦: (x, y0, y1) / 横: (y, x0, x1)"""
+    out = {"v": [], "h": []}
+    for kind in ("v", "h"):
+        segs = []
+        for o, x0, top, x1, bottom in edges:
+            if o != kind:
+                continue
+            segs.append((x0, top, bottom) if kind == "v" else (top, x0, x1))
+        segs.sort()
+        groups: list[list] = []
+        for s in segs:
+            if groups and s[0] - groups[-1][-1][0] <= _TOL:
+                groups[-1].append(s)
+            else:
+                groups.append([s])
+        for g in groups:
+            pos = sum(s[0] for s in g) / len(g)
+            spans = sorted((s[1], s[2]) for s in g)
+            merged = [list(spans[0])]
+            for a, b in spans[1:]:
+                if a <= merged[-1][1] + _TOL:
+                    merged[-1][1] = max(merged[-1][1], b)
+                else:
+                    merged.append([a, b])
+            out[kind].extend((pos, a, b) for a, b in merged if b - a > 4)
+    return out["v"], out["h"]
+
+
+def _join_words(words: list[tuple], line_sep: str = "") -> str:
+    """枠の中の文字を、行→左から右の順につなぐ。折り返しの改行は残さない。"""
+    lines: list[list] = []
+    for w in sorted(words, key=lambda w: ((w[1] + w[3]) / 2, w[0])):
+        cy = (w[1] + w[3]) / 2
+        if lines and abs(cy - lines[-1][0]) <= 4:
+            lines[-1][1].append(w)
+        else:
+            lines.append([cy, [w]])
+    text = ""
+    for _, ws in lines:
+        ws.sort(key=lambda w: w[0])
+        line = ws[0][4]
+        for prev, cur in zip(ws, ws[1:]):
+            line += (" " if cur[0] - prev[2] > 1.5 else "") + cur[4]
+        if text and line_sep:
+            text += line_sep
+        elif text and line and text[-1].isascii() and text[-1].isalnum() \
+                and line[0].isascii() and line[0].isalnum():
+            text += " "
+        text += line
+    return norm(text)
+
+
+def _join_name(parts: list[str]) -> str:
+    name = ""
+    for part in parts:
+        if part:
+            name = combine_brand_variant(name, part) if name else part
+    return name
+
+
+def parse_table_by_position(words: list, edges: list, approval_date: str,
+                            carry: dict | None = None) -> tuple[list[dict], list[str], dict]:
     """
-    pdfplumber でテーブルを検出し、CIDデコードでテキストを取得。
-    通常PDF 5列: [区分, 銘柄名, 製品区分, 製造国, 価格]           (旧フォーマット)
-    通常PDF 6列: [区分, 銘柄名, 品名, 製品区分, 製造国, 価格]      (新フォーマット 2026~)
-    変更PDF 7列: [区分, 銘柄名, 製品区分, 製造国, 現行価格, 変更価格, 変更日]
-
-    セル結合で区分・銘柄名が空の行は直前の値を引き継ぐ。
+    1ページ分を読む。戻り値は (商品, 読めなかった行の説明, 次ページへ引き継ぐ情報)。
+    words: (x0, top, x1, bottom, 文字) / edges: ('v'|'h', x0, top, x1, bottom)
     """
-    products = []
+    words = [tuple(w[:4]) + (w[4],) for w in words if w[4]]
+    vs, hs = _merge_lines(edges)
+    carry = dict(carry or {})
 
+    # 見出しの「製品の区分」の高さを通る縦線が、大きな列の境目
+    head = next((w for w in words if re.sub(r"\s", "", w[4]) == "製品の区分"), None)
+    if head:
+        hy = (head[1] + head[3]) / 2
+        xs = sorted({round(x) for x, a, b in vs if a - _TOL <= hy <= b + _TOL})
+        below = [y for y, a, b in hs if y > hy and a <= head[0] and b >= head[2]]
+        if not below or len(xs) not in (6, 8):
+            return [], [f"見出しの列数が想定外: {len(xs) - 1}"], carry
+        carry.update(xs=xs, category="")
+        body_top = min(below)
+    elif carry.get("xs"):
+        xs = carry["xs"]
+        body_top = min(y for y, _, _ in hs) if hs else 0
+    else:
+        return [], ["見出しが見つからない"], carry
+
+    n = len(xs) - 1
+    is_change = n == 7
+    cat_c, name_c, type_c, country_c = 0, 1, 2, 3
+    price_c = 5 if is_change else 4
+    nx0, nx1 = xs[name_c], xs[name_c + 1]
+
+    def bounds(x: float, y: float) -> tuple[float, float]:
+        ys = [h for h, a, b in hs if a - _TOL <= x <= b + _TOL]
+        up = [h for h in ys if h <= y]
+        dn = [h for h in ys if h > y]
+        return (max(up) if up else body_top, min(dn) if dn else float("inf"))
+
+    def text_in(x0, x1, y0, y1, line_sep="") -> str:
+        return _join_words([w for w in words
+                            if x0 - _TOL < (w[0] + w[2]) / 2 < x1 + _TOL
+                            and y0 - 1 < (w[1] + w[3]) / 2 < y1 + 1], line_sep)
+
+    def cell(col: int, y: float, line_sep="") -> str:
+        cx = (xs[col] + xs[col + 1]) / 2
+        y0, y1 = bounds(cx, y)
+        return text_in(xs[col], xs[col + 1], max(y0, body_top), y1, line_sep)
+
+    def name_parts(x: float, y: float) -> list[str]:
+        y0, y1 = bounds(x + 4, y)
+        y0 = max(y0, body_top)
+        inner = [(vx, a, b) for vx, a, b in vs
+                 if x + 5 < vx < nx1 - 5 and min(b, y1) - max(a, y0) > 4]
+        if not inner:
+            return [text_in(x, nx1, y0, y1)]
+        child_x = min(vx for vx, _, _ in inner)
+        parts = [text_in(x, child_x, y0, y1)]
+        if any(abs(vx - child_x) <= _TOL and a - _TOL <= y <= b + _TOL for vx, a, b in inner):
+            return parts + name_parts(child_x, y)
+        # この行だけ縦線が無い（「マールボロ」そのものの行など）: 右側に文字があれば足す
+        ry0, ry1 = bounds((child_x + nx1) / 2, y)
+        return parts + [text_in(child_x, nx1, max(ry0, body_top), ry1)]
+
+    # 商品1つ＝1行。名称の右端・製品の区分・製造国・定価のどれかに届く横線で区切る
+    probes = [nx1 - 4] + [(xs[c] + xs[c + 1]) / 2 for c in range(type_c, n)]
+    ys = sorted({round(h, 1) for h, a, b in hs if h >= body_top - _TOL
+                 and any(a - _TOL <= p <= b + _TOL for p in probes)})
+    products, problems = [], []
+    for y0, y1 in zip(ys, ys[1:]):
+        if y1 - y0 < 5:
+            continue
+        y = (y0 + y1) / 2
+        raw_price = cell(price_c, y)
+        name = _join_name(name_parts(nx0, y))
+        category = normalize_category(re.sub(r"\s", "", cell(cat_c, y))) or carry.get("category", "")
+        if category in CATEGORY_KEYWORDS:
+            carry["category"] = category
+        if not name and not raw_price:
+            continue
+        price = normalize_price(raw_price)
+        if category not in CATEGORY_KEYWORDS or not name or price is None:
+            problems.append(f"区分={category!r} 名称={name!r} 定価={raw_price!r}")
+            continue
+        products.append({
+            "category": category,
+            "name": name,
+            "product_type": cell(type_c, y, " "),
+            "country": cell(country_c, y, "\n"),
+            "price": price,
+            "old_price": normalize_price(cell(4, y)) if is_change else None,
+            "date": parse_reiwa_date(cell(6, y), approval_date) if is_change else approval_date,
+        })
+    return products, problems, carry
+
+
+def parse_pdf_table(pdf_bytes: bytes, approval_date: str) -> tuple[list[dict], list[str]]:
+    """PDF全ページを読み、(商品, 読めなかった行の説明) を返す。定価の変更かどうかは見出しで決まる。"""
+    products, problems = [], []
+    carry = None
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
         for page in pdf.pages:
-            tables = page.find_tables(
-                {"vertical_strategy": "lines", "horizontal_strategy": "lines"}
-            )
-            for table in tables:
-                rows = table.extract()
-                if not rows:
-                    continue
-
-                last_category = ""
-                last_name = ""
-                last_country = ""
-
-                for row in rows:
-                    # CIDデコード
-                    cells = [decode_cids(c) for c in row]
-
-                    # 空行・ヘッダー行をスキップ
-                    if not any(cells):
-                        continue
-                    if is_header_row(cells):
-                        continue
-
-                    n = len(cells)
-
-                    # セル結合対応: 区分・名称・製造国は先に抽出してキャリーフォワードを更新
-                    raw_category = normalize_category(cells[0]) if n >= 1 else ""
-                    raw_name = norm(cells[1]) if n >= 2 else ""
-                    # 列フォーマット別に製造国の位置を特定
-                    # 通常5列=cells[3], 通常6列=cells[4], 変更7列=cells[3], 変更8列=cells[4]
-                    if n == 6 or (is_henkou and n == 8):
-                        raw_country = norm(cells[4])
-                    elif n == 5 or (is_henkou and n == 7):
-                        raw_country = norm(cells[3])
-                    else:
-                        raw_country = ""
-
-                    if raw_category in CATEGORY_KEYWORDS:
-                        last_category = raw_category
-                    if raw_name:
-                        last_name = raw_name
-                    if raw_country:
-                        last_country = raw_country
-
-                    if is_henkou and n == 8:
-                        # 変更PDF新フォーマット: [区分, 銘柄名, 品名, 製品区分, 製造国, 現行価格, 変更価格, 変更日]
-                        # 銘柄名(cells[1]) + 品名(cells[2]) を結合して一意な名称にする
-                        category = raw_category or last_category
-                        if category not in CATEGORY_KEYWORDS:
-                            continue
-                        brand = raw_name or last_name
-                        if not brand:
-                            continue
-                        name = combine_brand_variant(brand, norm(cells[2]))
-                        product_type = norm(re.sub(r"\s+", " ", cells[3]))
-                        country = raw_country or last_country
-                        price = normalize_price(cells[6])  # 変更小売定価を使用
-                        if price is None:
-                            continue
-                        change_date = parse_reiwa_date(cells[7], approval_date)
-
-                    elif is_henkou and n == 7:
-                        # 変更PDF旧フォーマット: [区分, 銘柄名, 製品区分, 製造国, 現行価格, 変更価格, 変更日]
-                        category = raw_category or last_category
-                        if category not in CATEGORY_KEYWORDS:
-                            continue
-                        name = raw_name or last_name
-                        if not name:
-                            continue
-                        product_type = norm(re.sub(r"\s+", " ", cells[2]))
-                        country = raw_country or last_country
-                        price = normalize_price(cells[5])  # 変更小売定価を使用
-                        if price is None:
-                            continue
-                        change_date = parse_reiwa_date(cells[6], approval_date)
-
-                    elif not is_henkou and n == 6:
-                        # 通常PDF新フォーマット: [区分, 銘柄名, 品名, 製品区分, 製造国, 価格]
-                        # 銘柄名(cells[1]) + 品名(cells[2]) を結合して一意な名称にする
-                        category = raw_category or last_category
-                        if category not in CATEGORY_KEYWORDS:
-                            continue
-                        brand = raw_name or last_name
-                        if not brand:
-                            continue
-                        name = combine_brand_variant(brand, norm(cells[2]))
-                        product_type = norm(re.sub(r"\s+", " ", cells[3]))
-                        country = raw_country or last_country
-                        price = normalize_price(cells[5])
-                        if price is None:
-                            continue
-                        change_date = approval_date
-
-                    elif not is_henkou and n == 5:
-                        # 通常PDF旧フォーマット: [区分, 銘柄名, 製品区分, 製造国, 価格]
-                        category = raw_category or last_category
-                        if category not in CATEGORY_KEYWORDS:
-                            continue
-                        name = raw_name or last_name
-                        if not name:
-                            continue
-                        product_type = norm(re.sub(r"\s+", " ", cells[2]))
-                        country = raw_country or last_country
-                        price = normalize_price(cells[4])
-                        if price is None:
-                            continue
-                        change_date = approval_date
-
-                    else:
-                        continue
-
-                    products.append({
-                        "category": category,
-                        "name": name,
-                        "product_type": product_type,
-                        "country": country,
-                        "price": price,
-                        "date": change_date,
-                    })
-
-    return products
+            words = [(w["x0"], w["top"], w["x1"], w["bottom"], decode_cids(w["text"]))
+                     for w in page.extract_words()]
+            edges = [(e["orientation"], e["x0"], e["top"], e["x1"], e["bottom"]) for e in page.edges]
+            found, bad, carry = parse_table_by_position(words, edges, approval_date, carry)
+            products += found
+            problems += bad
+    return products, problems
 
 
 # ---------------------------------------------------------------------------
 # DB マージ
 # ---------------------------------------------------------------------------
 
-def make_product_key(p: dict) -> str:
-    return f"{p.get('category','')}|{p.get('name','')}|{p.get('product_type','')}"
+def make_product_key(p: dict) -> tuple[str, str, str]:
+    """空白・改行・「・」と「50g／50.0g」の違いを無視した照合キー（年によって表記が揺れるため）"""
+    def squeeze(t: str) -> str:
+        return re.sub(r"[\s・]|(?<=\d)\.0(?=\D|$)", "", norm(t)).upper()
+    return (p.get("category", ""), squeeze(p.get("name", "")), squeeze(p.get("product_type", "")))
+
+
+def refresh_current_price(p: dict, today: str) -> bool:
+    """今日の時点で有効な価格を current_price にする。先の日付の改定は履歴にだけ置く。"""
+    history = p.get("price_history") or []
+    if not history:
+        return False
+    history.sort(key=lambda h: h["date"], reverse=True)
+    now = next((h for h in history if h["date"] <= today), history[-1])
+    changed = (p.get("current_price"), p.get("last_changed")) != (now["price"], now["date"])
+    p["current_price"], p["last_changed"] = now["price"], now["date"]
+    return changed
 
 
 def merge_into_db(data: dict, new_products: list[dict], pdf_filename: str) -> int:
     existing = {make_product_key(p): p for p in data["products"]}
+    # 製品の区分の書き方だけが変わった場合のための、名称での索引（このPDFより前の商品だけ）
+    by_name: dict[tuple, list[tuple]] = {}
+    for key in existing:
+        by_name.setdefault(key[:2], []).append(key)
 
-    # 銘柄名+カテゴリ フォールバック用インデックス (既存DBのみ; ループ中は更新しない)
-    # 用途: 変更PDFで product_type の表記が微妙に異なる場合のマッチング
-    # ※ 同一PDFに同じ銘柄の複数バリアントが含まれる場合の誤マージを防ぐため
-    #   ループ中に新規追加した製品は existing_by_name に入れない。
-    existing_by_name: dict[str, dict] = {}
-    for p in data["products"]:
-        name_key = f"{p.get('category','')}|{p.get('name','')}"
-        if name_key not in existing_by_name:
-            existing_by_name[name_key] = p
-
+    today = date.today().isoformat()
     changed = 0
-
     for np in new_products:
         key = make_product_key(np)
-        name_key = f"{np.get('category','')}|{np.get('name','')}"
-
-        # 1. 完全キー（区分|銘柄名|製品区分）でマッチ
         ep = existing.get(key)
-
-        # 2. 名前キーフォールバック: product_type が互換的な場合のみ使用
-        #    (旧フォーマット→新フォーマットで product_type の重量記述が変わった場合に対応)
         if ep is None:
-            ep_by_name = existing_by_name.get(name_key)
-            if ep_by_name is not None:
-                ep_pt = ep_by_name.get("product_type", "")
-                np_pt = np.get("product_type", "")
-                # 一方が空か、一方が他方に含まれる場合のみフォールバックを使用
-                if not ep_pt or not np_pt or ep_pt in np_pt or np_pt in ep_pt:
-                    ep = ep_by_name
-
-        if ep is not None:
-            already = any(
-                h["date"] == np["date"] and h["price"] == np["price"]
-                for h in ep.get("price_history", [])
-            )
-            if not already:
-                ep.setdefault("price_history", []).append({
-                    "price": np["price"],
-                    "date": np["date"],
-                    "pdf": pdf_filename,
-                })
-                ep["price_history"].sort(key=lambda h: h["date"], reverse=True)
-                ep["current_price"] = ep["price_history"][0]["price"]
-                ep["last_changed"] = ep["price_history"][0]["date"]
-                changed += 1
-        else:
-            new_entry = {
+            near = [k for k in by_name.get(key[:2], [])
+                    if k[2].startswith(key[2]) or key[2].startswith(k[2])]
+            if not near and np.get("old_price"):
+                # 長さの書き方が変わった場合など（96.5mm→97mm）: 現行定価が一致する同名の商品
+                near = [k for k in by_name.get(key[:2], [])
+                        if k in existing and existing[k]["price_history"][0]["price"] == np["old_price"]]
+            if len(near) == 1 and near[0] in existing:
+                ep = existing[key] = existing.pop(near[0])
+                ep["product_type"] = np["product_type"] or ep["product_type"]
+        entry = {"price": np["price"], "date": np["date"], "pdf": pdf_filename}
+        if ep is None:
+            ep = existing[key] = {
                 "category": np["category"],
                 "name": np["name"],
                 "product_type": np["product_type"],
@@ -636,15 +659,17 @@ def merge_into_db(data: dict, new_products: list[dict], pdf_filename: str) -> in
                 "current_price": np["price"],
                 "last_changed": np["date"],
                 "discontinued": False,
-                "price_history": [{
-                    "price": np["price"],
-                    "date": np["date"],
-                    "pdf": pdf_filename,
-                }],
+                "price_history": [entry],
             }
-            existing[key] = new_entry
-            # existing_by_name は更新しない (同一PDF内の別バリアントとの誤マージ防止)
-            changed += 1
+            if np.get("old_price"):
+                # 変更の発表で初めて出た商品: 変更前の定価も残す（いつからかは不明）
+                ep["price_history"].append({"price": np["old_price"], "date": "", "pdf": pdf_filename})
+        elif any(h["date"] == np["date"] and h["price"] == np["price"] for h in ep["price_history"]):
+            continue
+        else:
+            ep["price_history"].append(entry)
+        refresh_current_price(ep, today)
+        changed += 1
 
     data["products"] = list(existing.values())
     return changed
@@ -656,8 +681,6 @@ def get_processed_pdfs(data: dict) -> set[str]:
         for h in p.get("price_history", []):
             if h.get("pdf"):
                 processed.add(h["pdf"])
-    # 0件だったPDFも処理済みとして記録済みのものを追加
-    processed.update(data.get("processed_pdfs", []))
     return processed
 
 
@@ -683,33 +706,32 @@ def main():
     total_changed = 0
     empty_pdfs: list[str] = []
     for link in new_pdfs:
-        log.info("処理中: %s (%s)%s",
-                 link["filename"], link["date"],
-                 " [変更]" if link["is_henkou"] else "")
+        log.info("処理中: %s (%s)", link["filename"], link["date"])
         try:
             resp = fetch_with_retry(link["url"])
-            products = parse_pdf_table(
-                resp.content, link["date"], link["is_henkou"]
-            )
+            products, problems = parse_pdf_table(resp.content, link["date"])
+            for problem in problems:
+                print(f"::warning::{link['filename']} に読めない行: {problem}")
             log.info("  抽出件数: %d", len(products))
             if products:
                 changed = merge_into_db(data, products, link["filename"])
                 total_changed += changed
                 log.info("  DB更新件数: %d", changed)
             else:
-                # 0件PDFも処理済みとして記録し再処理を防ぐ
+                # 処理済みにはせず、次回また読む（黙って抜け落ちるのを防ぐ）
                 empty_pdfs.append(link["filename"])
-                log.info("  抽出0件: 処理済みとして記録")
+                print(f"::warning::{link['filename']} から1件も読めませんでした")
         except Exception as e:
             log.error("  エラー (スキップ): %s", e)
 
-    if empty_pdfs:
-        data.setdefault("processed_pdfs", [])
-        data["processed_pdfs"].extend(empty_pdfs)
+    # 実施日が来た改定を、現在の価格に反映する
+    today = date.today().isoformat()
+    took_effect = sum(refresh_current_price(p, today) for p in data["products"])
 
-    if total_changed > 0 or empty_pdfs or not data["products"]:
+    if total_changed > 0 or took_effect:
         save_data(data)
-        log.info("完了: 価格変更=%d件, 0件PDF=%d個", total_changed, len(empty_pdfs))
+        log.info("完了: 追加・変更=%d件, 実施日が来た改定=%d件, 0件PDF=%d個",
+                 total_changed, took_effect, len(empty_pdfs))
     else:
         log.info("新規データなし。更新をスキップします。")
 
