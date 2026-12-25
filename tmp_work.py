@@ -1,17 +1,26 @@
-import sys,json,glob,os,re
+import sys,json,glob,os,re,unicodedata
 sys.path.insert(0,'tobacco-prices/scripts')
 import update_prices as u, pdfplumber
-d=json.load(open('tobacco-prices/data/prices.json'))
-z=d['processed_pdfs']+['202606011_kouriteikahenkou.pdf']
-print('NPDF',len(glob.glob('pdfs/*.pdf')))
-for f in z:
-    p='pdfs/'+f
-    if not os.path.exists(p): print('MISSING',f); continue
-    with pdfplumber.open(p) as pdf:
-        for i,pg in enumerate(pdf.pages):
-            W=[[round(w['x0']),round(w['top']),round(w['x1']),round(w['bottom']),u.decode_cids(w['text'])] for w in pg.extract_words(keep_blank_chars=False)]
-            T=pg.find_tables({"vertical_strategy":"lines","horizontal_strategy":"lines"})
-            E=[]
-            for e in pg.edges: E.append([e['orientation'],round(e['x0']),round(e['top']),round(e['x1']),round(e['bottom'])])
-            E=sorted(set(map(tuple,E)))
-            print('PG '+json.dumps({'f':f,'p':i,'n':len(pdf.pages),'cols':[max(len(r) for r in t.extract()) for t in T],'w':W,'e':E},ensure_ascii=False,separators=(',',':')))
+exec(compile(open('tmp_geom.py',encoding='utf-8').read(),'g','exec'),u.__dict__)
+def new(path,dt):
+    res=[];pr=[];c=None
+    with pdfplumber.open(path) as pdf:
+        for pg in pdf.pages:
+            W=[(w['x0'],w['top'],w['x1'],w['bottom'],u.decode_cids(w['text'])) for w in pg.extract_words()]
+            E=[(e['orientation'],e['x0'],e['top'],e['x1'],e['bottom']) for e in pg.edges]
+            r,p,c=u.parse_table_by_position(W,E,dt,c); res+=r; pr+=p
+    return res,pr
+k=lambda p:(p['category'],re.sub(r'[\s・]','',p['name']),re.sub(r'\s','',p['product_type']),p['price'],p['date'])
+to=tn=0
+out=[]
+for path in sorted(glob.glob('pdfs/*.pdf')):
+    f=os.path.basename(path); m=re.match(r'(\d{4})(\d\d)(\d\d)',f); dt='-'.join(m.groups())
+    if f.startswith('202606011'): dt='2026-06-11'
+    try: old=u.parse_pdf_table(open(path,'rb').read(),dt,'henkou' in f)
+    except Exception as e: old=[]; print('X OLDERR',f,repr(e)[:80])
+    try: nw,pr=new(path,dt)
+    except Exception as e: nw,pr=[],['ERR '+repr(e)[:120]]
+    O={k(p) for p in old}; N={k(p) for p in nw}; to+=len(old); tn+=len(nw)
+    if pr or O!=N or len(nw)<len(old): print('X',f,'old',len(old),'new',len(nw),'only_old',[list(x) for x in sorted(O-N)][:4],'only_new',[list(x) for x in sorted(N-O)][:3],'prob',pr[:4])
+    out.append((f,dt,nw))
+print('X TOTAL old',to,'new',tn)
