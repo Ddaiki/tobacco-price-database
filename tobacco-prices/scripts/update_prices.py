@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
 財務省「製造たばこの小売定価の認可」PDFを取得・解析して prices.json を更新するスクリプト。
-GitHub Actions から週次実行される想定。
+GitHub Actions から平日の毎朝に実行される。
+
+読めない所がある発表や、現行定価がデータと合わない発表は、まるごと載せずに「保留」にし、
+実行を失敗扱いにする（黙って抜け落ちるのを防ぐ）。保留の発表は次の回にまた読む。
 
 通常PDF: 区分・名称・製品の区分・製造国・定価 → 価格を新規登録/更新
 変更PDF: 上に加えて 現行定価・変更定価・変更実施年月日 → 変更価格で更新（実施日から有効）
@@ -10,7 +13,9 @@ GitHub Actions から週次実行される想定。
 - MS-Mincho (Identity-H): fitz が正常デコード
 - MS-Mincho-90ms-RKSJ-H (Identity-H): pdfminer が (cid:XXXX) 出力 → ms_mincho_gid.json で変換
 """
+import copy
 import json
+import os
 import re
 import io
 import sys
@@ -313,12 +318,13 @@ def fetch_with_retry(url: str, **kwargs) -> requests.Response:
     raise RuntimeError(f"Failed to fetch: {url}")
 
 
-def fetch_pdf_links() -> list[dict]:
+def fetch_pdf_links() -> tuple[list[dict], list[str]]:
+    """(発表の一覧, 日付が分からず扱えないファイル名) を返す"""
     log.info("Fetching index page: %s", INDEX_URL)
     resp = fetch_with_retry(INDEX_URL)
     soup = BeautifulSoup(resp.content, "html.parser")  # 文字コードはHTMLの指定に従う
 
-    links = []
+    links, unknown = [], []
     seen = set()
     for a in soup.find_all("a", href=True):
         href = a["href"]
@@ -337,7 +343,7 @@ def fetch_pdf_links() -> list[dict]:
             try:
                 approval_date = datetime.strptime(m.group(1), "%Y%m%d").strftime("%Y-%m-%d")
             except (AttributeError, ValueError):
-                log.warning("Skipping unrecognized filename: %s", filename)
+                unknown.append(filename)
                 continue
         links.append({
             "url": href,
@@ -347,7 +353,7 @@ def fetch_pdf_links() -> list[dict]:
 
     links.sort(key=lambda x: x["date"])
     log.info("Found %d PDF links", len(links))
-    return links
+    return links, unknown
 
 
 # ---------------------------------------------------------------------------
@@ -627,7 +633,15 @@ def refresh_current_price(p: dict, today: str) -> bool:
     return changed
 
 
-def merge_into_db(data: dict, new_products: list[dict], pdf_filename: str) -> int:
+def price_before(p: dict, day: str) -> int | None:
+    """day の直前まで有効だった価格（履歴が無ければ None）"""
+    past = [h for h in p.get("price_history", []) if h["date"] < day]
+    return max(past, key=lambda h: h["date"])["price"] if past else None
+
+
+def merge_into_db(data: dict, new_products: list[dict], pdf_filename: str,
+                  conflicts: list[str] | None = None) -> int:
+    """conflicts を渡すと、発表の「現行定価」がデータの価格と合わない商品をそこに書き出す"""
     existing = {make_product_key(p): p for p in data["products"]}
     # 製品の区分の書き方だけが変わった場合のための、名称での索引（このPDFより前の商品だけ）
     by_name: dict[tuple, list[tuple]] = {}
@@ -650,6 +664,11 @@ def merge_into_db(data: dict, new_products: list[dict], pdf_filename: str) -> in
                 ep = existing[key] = existing.pop(near[0])
                 ep["product_type"] = np["product_type"] or ep["product_type"]
         entry = {"price": np["price"], "date": np["date"], "pdf": pdf_filename}
+        if ep is not None and np.get("old_price") and conflicts is not None:
+            known = price_before(ep, np["date"])
+            if known is not None and known != np["old_price"]:
+                conflicts.append(f"{np['name']}（{np['product_type']}）: "
+                                 f"発表の現行定価 {np['old_price']}円、データは {known}円")
         if ep is None:
             ep = existing[key] = {
                 "category": np["category"],
@@ -685,57 +704,100 @@ def get_processed_pdfs(data: dict) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
+# 発表ごとの確認
+# ---------------------------------------------------------------------------
+
+def apply_pdf(data: dict, products: list[dict], problems: list[str],
+              filename: str) -> tuple[dict, int, list[str]]:
+    """
+    1つの発表を取り込む。戻り値は (データ, 変更件数, 保留の理由)。
+    理由が1つでもあれば、その発表は1件も載せず、元のデータをそのまま返す。
+    """
+    reasons = [f"読めない行: {p}" for p in problems]
+    if not products:
+        reasons.append("1件も読めない")
+    if reasons:
+        return data, 0, reasons
+    trial = copy.deepcopy(data)
+    conflicts: list[str] = []
+    changed = merge_into_db(trial, products, filename, conflicts)
+    if conflicts:
+        return data, 0, [f"現行定価が合わない: {c}" for c in conflicts]
+    if len(trial["products"]) < len(data["products"]):
+        return data, 0, ["取り込むと商品の数が減る"]
+    return trial, changed, []
+
+
+def report_held(held: dict[str, list[str]]) -> None:
+    """保留を GitHub Actions の画面と、後の手順（実行を失敗にする）へ伝える"""
+    lines = ["## 載せなかった発表"]
+    for filename, reasons in held.items():
+        print(f"::error::{filename}: {reasons[0]}" + (f" ほか{len(reasons) - 1}件" if len(reasons) > 1 else ""))
+        lines += [f"### {filename}"] + [f"- {r}" for r in reasons[:30]]
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    if path := os.environ.get("GITHUB_OUTPUT"):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"held={len(held)}\n")
+
+
+# ---------------------------------------------------------------------------
 # エントリポイント
 # ---------------------------------------------------------------------------
 
+# 発表は週に何度も出る。これだけ新しい発表が無ければ、ページの引っ越しなどを疑う
+STALE_DAYS = 45
+
+
 def main():
     log.info("=== たばこ小売定価 更新スクリプト開始 ===")
-    data = load_data()
+    # --replay: 公開データを使わず、全部の発表を最初から読み直して確認する（保存しない）
+    replay = "--replay" in sys.argv
+    data = {"updated_at": "", "products": []} if replay else load_data()
     processed = get_processed_pdfs(data)
     log.info("既処理PDF件数: %d", len(processed))
 
     try:
-        pdf_links = fetch_pdf_links()
+        pdf_links, unknown = fetch_pdf_links()
     except RuntimeError as e:
         log.error("インデックスページ取得失敗: %s", e)
         sys.exit(1)
+
+    held: dict[str, list[str]] = {name: ["発表の日付が分からない"] for name in unknown}
+    today = date.today()
+    if not pdf_links:
+        held["財務省のページ"] = ["発表が1つも見つからない"]
+    elif (today - date.fromisoformat(pdf_links[-1]["date"])).days > STALE_DAYS:
+        held["財務省のページ"] = [f"最後の発表が {pdf_links[-1]['date']} で止まっている"]
 
     new_pdfs = [lnk for lnk in pdf_links if lnk["filename"] not in processed]
     log.info("未処理PDF件数: %d", len(new_pdfs))
 
     total_changed = 0
-    empty_pdfs: list[str] = []
     for link in new_pdfs:
         log.info("処理中: %s (%s)", link["filename"], link["date"])
         try:
             resp = fetch_with_retry(link["url"])
             products, problems = parse_pdf_table(resp.content, link["date"])
-            for problem in problems:
-                print(f"::warning::{link['filename']} に読めない行: {problem}")
             log.info("  抽出件数: %d", len(products))
-            if products:
-                changed = merge_into_db(data, products, link["filename"])
-                total_changed += changed
-                log.info("  DB更新件数: %d", changed)
-            else:
-                # 処理済みにはせず、次回また読む（黙って抜け落ちるのを防ぐ）
-                empty_pdfs.append(link["filename"])
-                print(f"::warning::{link['filename']} から1件も読めませんでした")
+            data, changed, reasons = apply_pdf(data, products, problems, link["filename"])
         except Exception as e:
-            log.error("  エラー (スキップ): %s", e)
+            changed, reasons = 0, [f"エラー: {e}"]
+        if reasons:
+            held[link["filename"]] = reasons
+        total_changed += changed
+        log.info("  DB更新件数: %d", changed)
 
     # 実施日が来た改定を、現在の価格に反映する
-    today = date.today().isoformat()
-    took_effect = sum(refresh_current_price(p, today) for p in data["products"])
+    took_effect = sum(refresh_current_price(p, today.isoformat()) for p in data["products"])
 
-    if total_changed > 0 or took_effect:
+    if (total_changed > 0 or took_effect) and not replay:
         save_data(data)
-        log.info("完了: 追加・変更=%d件, 実施日が来た改定=%d件, 0件PDF=%d個",
-                 total_changed, took_effect, len(empty_pdfs))
-    else:
-        log.info("新規データなし。更新をスキップします。")
-
-    log.info("=== 完了 ===")
+    log.info("完了: 商品=%d件, 追加・変更=%d件, 実施日が来た改定=%d件, 保留=%d個",
+             len(data["products"]), total_changed, took_effect, len(held))
+    if held:
+        report_held(held)
 
 
 if __name__ == "__main__":

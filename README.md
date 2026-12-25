@@ -32,8 +32,7 @@
 | 価格履歴 | 商品ごとの改定日・旧価格を一覧表示 |
 | PDFリンク | 財務省認可PDFを直接参照可能 |
 | 廃盤表示 | 現行品・廃盤品を切り替えて表示 |
-| 価格更新通知 | メールアドレスを登録すると更新をお知らせ（準備中） |
-| 自動更新 | 毎週月曜に財務省サイトをチェック、新データを自動反映 |
+| 自動更新 | 平日の毎朝に財務省サイトをチェック、新データを自動反映 |
 
 ---
 
@@ -67,29 +66,24 @@
 |----------|------|
 | フロントエンド | HTML / CSS / JavaScript（フレームワークなし） |
 | ホスティング | GitHub Pages |
-| データ更新 | Python + GitHub Actions（週次自動実行） |
-| PDF解析 | PyMuPDF（fitz）`get_text('blocks')` |
-| ユーザーDB | Supabase（PostgreSQL + Row Level Security） |
-| メール送信 | Resend API（独自ドメイン取得後に本格稼働予定） |
-| 登録時処理 | Supabase Edge Function（Deno / TypeScript） |
+| データ更新 | Python + GitHub Actions（平日の毎朝に自動実行） |
+| PDF解析 | pdfplumber（罫線と文字の位置から読む） |
 
 ---
 
 ## アーキテクチャ
 
 ```
-[GitHub Pages]          [Supabase]                [Resend]
-  index.html      →   subscribers テーブル   →   メール送信
- (登録フォーム)         (ユーザーDB・RLS)
-                               ↑↓
-                     [Supabase Edge Function]
-                     on-subscriber-created
-                     (登録時: ウェルカム＋オーナー通知)
+[GitHub Actions] 平日の毎朝 6:17 JST（混み具合で数時間遅れることがある）
+  update_prices.py → 新しい発表を読む → 確認 → prices.json 更新 → git push
+                                          └ 読めない行がある・「現行定価」が合わない
+                                            → その発表は載せずに実行を失敗にし、次の回にまた読む
 
-[GitHub Actions] 毎週月曜 9:00 JST
-  update_prices.py    → prices.json 更新 → git push
-  notify_subscribers.py → 差分検出 → 条件一致ユーザーへ送信
+[GitHub Pages]
+  index.html → prices.json を表示
 ```
+
+手で確かめるとき: Actions の「Update Tobacco Prices」で `replay` を選ぶと、全部の発表を最初から読み直して確認だけします（保存しません）。
 
 ---
 
@@ -105,11 +99,12 @@ tobacco-price-database/
 │   │   └── prices.json                 # 全商品データ（GitHub Actionsが自動更新）
 │   └── scripts/
 │       ├── update_prices.py            # MOFサイトからPDF取得・価格更新
-│       ├── notify_subscribers.py       # 価格差分検出・メール送信
+│       ├── notify_subscribers.py       # 価格差分検出・メール送信（停止中）
 │       ├── known_brands.json           # ブランド名正規化マスター
 │       ├── requirements.txt            # Python依存パッケージ
 │       └── ms_mincho_gid.json          # MS明朝フォントのGlyphIDマップ
-├── supabase/
+│   └── tests/                          # 読み取りと確認のテスト
+├── supabase/                           # 通知メール用（停止中）
 │   ├── functions/
 │   │   └── on-subscriber-created/
 │   │       └── index.ts               # Edge Function（登録時メール送信）
@@ -117,7 +112,7 @@ tobacco-price-database/
 │       └── 001_create_subscribers.sql # DBスキーマ
 └── .github/
     └── workflows/
-        └── update-prices.yml          # 週次自動更新ワークフロー
+        └── update-prices.yml          # 自動更新ワークフロー
 ```
 
 ---
@@ -161,7 +156,7 @@ supabase secrets set RESEND_API_KEY=re_... OWNER_EMAIL=owner@example.com SITE_UR
 <details>
 <summary>PDF解析の技術メモ</summary>
 
-財務省のPDFはMS明朝フォントを使用。`pdfminer` や OCR では文字化けするため、`PyMuPDF`（fitz）の `get_text('blocks')` が唯一の正常動作方法。`ms_mincho_gid.json` はMS-Mincho-90ms-RKSJ-Hフォントの文字マッピング用。
+銘柄名の欄が入れ子に分かれた表があるため、`pdfplumber` で罫線と文字の位置を取り、枠ごとに読む。一部のPDFはMS明朝の文字が番号のまま出るので、`ms_mincho_gid.json` で文字に直す。
 
 </details>
 
@@ -169,7 +164,7 @@ supabase secrets set RESEND_API_KEY=re_... OWNER_EMAIL=owner@example.com SITE_UR
 
 ## 既知の制限
 
-- **メール通知**: 独自ドメイン未設定のため現在は準備中。登録は可能で、ドメイン取得後に送信を開始予定。
+- **メール通知**: 停止中。送る準備ができるまで、登録の受付も外している。上の Supabase と Resend の設定は、再開するときのためのもの。
 - **パイプたばこのサブカテゴリ**: シーシャ/西洋パイプの判定はヒューリスティック。新ブランドは `known_brands.json` への手動追加が必要。
 
 ---

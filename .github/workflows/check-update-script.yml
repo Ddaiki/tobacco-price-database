@@ -1,0 +1,33 @@
+name: Check Update Script
+
+# 読み取りのプログラムを変えた時に、全部の発表を最初から読み直して確かめる（保存しない）
+on:
+  pull_request:
+    paths:
+      - 'tobacco-prices/scripts/**'
+      - 'tobacco-prices/tests/**'
+      - '.github/workflows/check-update-script.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r tobacco-prices/scripts/requirements.txt
+      - run: python -m unittest discover -s tobacco-prices/tests
+      - name: Replay every announcement
+        id: replay
+        run: python tobacco-prices/scripts/update_prices.py --replay
+      - name: Fail if any announcement was held back
+        if: steps.replay.outputs.held
+        run: exit 1
